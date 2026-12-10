@@ -5,6 +5,9 @@ import ActorPage from './pages/ActorPage';
 import CommentPage from './pages/CommentPage';
 import JudgePage from './pages/JudgePage';
 import LoginPage from './pages/LoginPage';
+import RehearsalActorPage from './pages/RehearsalActorPage';
+import RehearsalJudgePage from './pages/RehearsalJudgePage';
+import RehearsalSessionPage from './pages/RehearsalSessionPage';
 import ReviewPage from './pages/ReviewPage';
 
 interface AuthCtx {
@@ -27,6 +30,9 @@ function Shell({ children }: { children: React.ReactNode }) {
         <span className="topbar-right">
           {user && (
             <>
+              <Link className="btn btn-ghost" data-testid="nav-rehearsal" to="/rehearsal">
+                {user.role === 'actor' ? '对戏练习/试演' : '对戏评阅'}
+              </Link>
               <span className="who" data-testid="whoami">
                 {user.displayName}（{user.role === 'actor' ? '演员' : '评委'}）
               </span>
@@ -52,6 +58,12 @@ function Home() {
   const { user } = useAuth();
   if (!user) return <Navigate to="/login" replace />;
   return <Navigate to={user.role === 'actor' ? '/actor' : '/judge'} replace />;
+}
+
+function RehearsalHome() {
+  const { user } = useAuth();
+  if (!user) return <Navigate to="/login" replace />;
+  return user.role === 'actor' ? <RehearsalActorPage /> : <RehearsalJudgePage />;
 }
 
 export default function App() {
@@ -88,6 +100,8 @@ export default function App() {
           <Route path="/judge" element={<JudgePage />} />
           <Route path="/review/:id" element={<ReviewPage />} />
           <Route path="/comments/:id" element={<CommentPage />} />
+          <Route path="/rehearsal" element={<RehearsalHome />} />
+          <Route path="/rehearsal/session/:id" element={<RehearsalSessionPage />} />
         </Routes>
       </Shell>
     </Ctx.Provider>

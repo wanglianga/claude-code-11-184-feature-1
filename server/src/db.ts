@@ -65,6 +65,47 @@ CREATE TABLE IF NOT EXISTS invitations (
   message TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- 对戏台本：与角色、版次绑定（同一角色同一版只有一份台本+提示音轨）
+CREATE TABLE IF NOT EXISTS rehearsal_scripts (
+  id TEXT PRIMARY KEY,
+  role_key TEXT NOT NULL REFERENCES roles(key),
+  version INT NOT NULL,
+  title TEXT NOT NULL,
+  lines JSONB NOT NULL,
+  cues JSONB NOT NULL,
+  UNIQUE(role_key, version)
+);
+-- 对戏练习/试演会话：draft 可反复保存，submitted 即试演提交
+CREATE TABLE IF NOT EXISTS rehearsal_sessions (
+  id TEXT PRIMARY KEY,
+  actor_id TEXT NOT NULL REFERENCES users(id),
+  script_id TEXT NOT NULL REFERENCES rehearsal_scripts(id),
+  status TEXT NOT NULL CHECK (status IN ('draft','submitted','withdrawn')),
+  cue_count INT NOT NULL,
+  timeline JSONB NOT NULL DEFAULT '[]',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- 逐段录制：每段提示与回应各一条音轨；attempt=1 首录，cue2 允许 attempt=2 局部重录
+CREATE TABLE IF NOT EXISTS rehearsal_takes (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES rehearsal_sessions(id) ON DELETE CASCADE,
+  cue_no INT NOT NULL,
+  attempt INT NOT NULL,
+  cue_clip_path TEXT NOT NULL,
+  response_clip_path TEXT NOT NULL,
+  cue_duration_ms INT NOT NULL,
+  response_duration_ms INT NOT NULL,
+  cue_rms_db REAL,
+  response_rms_db REAL,
+  tail_delta_ms REAL,
+  confirm_delay_ms REAL,
+  feedback_ms REAL,
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE(session_id, cue_no, attempt)
+);
+CREATE INDEX IF NOT EXISTS idx_rehearsal_sessions_actor ON rehearsal_sessions(actor_id);
+CREATE INDEX IF NOT EXISTS idx_rehearsal_takes_session ON rehearsal_takes(session_id);
 `;
 
 export async function migrate() {

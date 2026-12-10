@@ -63,6 +63,77 @@ export interface Invitation {
   actor_name?: string;
 }
 
+// ---------- 对戏（本地练习 / 录制 / 试演提交） ----------
+
+export interface RehearsalLine {
+  no: number;
+  speaker: 'partner' | 'actor';
+  text: string;
+}
+
+export interface RehearsalCue {
+  no: 1 | 2 | 3;
+  lineNo: number;
+  durationMs: number;
+  freq: number;
+  measuredMs?: number;
+  rmsDb?: number | null;
+  clipUrl: string;
+}
+
+export interface RehearsalScript {
+  id: string;
+  roleKey: string;
+  version: number;
+  title: string;
+  lines: RehearsalLine[];
+  cues: RehearsalCue[];
+}
+
+export interface RehearsalTake {
+  id: string;
+  cueNo: number;
+  attempt: number;
+  cueClipUrl: string;
+  responseClipUrl: string;
+  cueDurationMs: number;
+  responseDurationMs: number;
+  cueRmsDb: number | null;
+  responseRmsDb: number | null;
+  tailDeltaMs: number | null;
+  confirmDelayMs: number | null;
+  feedbackMs: number | null;
+  recordedAt: string;
+}
+
+export interface RehearsalTimelineEvent {
+  cueNo: number;
+  attempt: number;
+  nominalCueMs: number;
+  measuredCueMs: number;
+  clientCueMs: number | null;
+  tailDeltaMs: number;
+  confirmDelayMs: number | null;
+  feedbackMs: number | null;
+  responseDurationMs: number;
+  responseRmsDb: number | null;
+  reReadAtMs: number | null;
+  at: string;
+}
+
+export interface RehearsalSession {
+  id: string;
+  status: 'draft' | 'submitted' | 'withdrawn';
+  cueCount: number;
+  timeline: RehearsalTimelineEvent[];
+  createdAt: string;
+  updatedAt: string;
+  script: RehearsalScript;
+  takes: RehearsalTake[];
+  adoptedTakes: RehearsalTake[];
+  viewerRole: 'actor' | 'judge';
+}
+
 async function request(path: string, init?: RequestInit) {
   const res = await fetch(path, { credentials: 'same-origin', ...init });
   if (!res.ok) {

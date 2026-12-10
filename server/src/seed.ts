@@ -4,6 +4,7 @@ import { hashPassword } from './auth.js';
 import { query } from './db.js';
 import { MEDIA_ROOT } from './media.js';
 import { REPO_ROOT } from './paths.js';
+import { ensureRehearsalScripts } from './rehearsal.js';
 
 const ROLE_DESCRIPTIONS: Record<string, { name: string; description: string }> = {
   xiake: {
@@ -49,6 +50,11 @@ export async function seed() {
       [key, info.name, info.description, JSON.stringify(prompts[key]?.prompts ?? [])],
     );
   }
+
+  // 对戏台本（六行对白、三段 2/4/3s 提示音轨），与角色 v1 绑定，不依赖视频样片
+  await ensureRehearsalScripts(
+    Object.entries(ROLE_DESCRIPTIONS).map(([key, info]) => ({ key, name: info.name, version: 1 })),
+  );
 
   const manifestPath = path.join(MEDIA_ROOT, 'manifest.json');
   if (!fs.existsSync(manifestPath)) {

@@ -140,3 +140,33 @@ textarea { resize: vertical; margin: 8px 0; }
 .comment-quote { background: var(--panel-2); border-left: 3px solid var(--accent); margin: 12px 0; padding: 10px 14px; border-radius: 0 8px 8px 0; }
 .comment-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
 .role-panel { margin-top: 8px; }
+
+/* ---------- 对戏（练习/录制/试演） ---------- */
+.script-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.script-line {
+  border-radius: 8px; padding: 10px 12px; background: var(--panel-2);
+  border: 1px solid var(--line); display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.script-line.partner { border-left: 3px solid var(--accent); }
+.script-line.actor { border-left: 3px solid var(--accent-2); margin-left: 28px; }
+.script-line[data-active="true"] { outline: 2px solid var(--accent-2); background: #2a2f3d; }
+.practice-btn { margin-left: auto; }
+
+.recorder-panel { border-color: var(--accent); }
+.phase-badge {
+  display: inline-block; padding: 8px 14px; border-radius: 8px; background: var(--panel-2);
+  border: 1px solid var(--line); margin-bottom: 12px; font-variant-numeric: tabular-nums;
+}
+.cue-progress { height: 12px; background: var(--panel-2); border-radius: 6px; overflow: hidden; margin: 8px 0 14px; }
+.cue-progress-bar { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 60ms linear; }
+.meter-row { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.meter { flex: 1; height: 16px; background: var(--panel-2); border-radius: 8px; overflow: hidden; max-width: 420px; }
+.meter-fill { height: 100%; background: linear-gradient(90deg #37b24d, #f2c14e 70%, #e5636f); background: linear-gradient(90deg, #37b24d, #f2c14e 70%, #e5636f); }
+.control-row { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0; }
+
+.timeline-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.timeline-list li { background: var(--panel-2); border-radius: 6px; padding: 8px 10px; font-variant-numeric: tabular-nums; font-size: 13px; }
+.ok { color: #37b24d; font-weight: 700; }
+.bad { color: var(--danger); font-weight: 700; }
+.clip-path { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); word-break: break-all; }
+.data-table audio { height: 30px; margin-right: 6px; }

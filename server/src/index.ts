@@ -47,6 +47,10 @@ async function main() {
         res.setHeader('Content-Type', 'video/iso.segment');
       } else if (filePath.endsWith('.mp4')) {
         res.setHeader('Content-Type', 'video/mp4');
+      } else if (filePath.endsWith('.wav')) {
+        res.setHeader('Content-Type', 'audio/wav');
+      } else if (filePath.endsWith('.webm')) {
+        res.setHeader('Content-Type', 'audio/webm');
       }
     },
   });

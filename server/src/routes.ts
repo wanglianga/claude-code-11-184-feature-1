@@ -6,6 +6,15 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { checkPassword, getSessionUser, issueToken, type SessionUser } from './auth.js';
 import { one, query } from './db.js';
 import { MEDIA_ROOT, processSubmission } from './media.js';
+import {
+  CUE_NOMINAL_MS,
+  REHEARSAL_ROOT,
+  getScript,
+  listScripts,
+  measureAudio,
+  normalizeResponseClip,
+  sessionJson,
+} from './rehearsal.js';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -348,5 +357,247 @@ export function registerRoutes(app: FastifyInstance) {
       [u.id],
     );
     return { invitations: rows };
+  });
+
+  // ==================== 对戏（本地练习 / 录制 / 试演提交） ====================
+
+  const scriptJson = (sc: any) => ({
+    id: sc.id,
+    roleKey: sc.role_key,
+    version: sc.version,
+    title: sc.title,
+    lines: sc.lines,
+    cues: sc.cues.map((c: any) => ({
+      no: c.no,
+      lineNo: c.lineNo,
+      durationMs: c.durationMs,
+      freq: c.freq,
+      measuredMs: c.measuredMs,
+      rmsDb: c.rmsDb,
+      clipUrl: `/media/${c.clipPath}`,
+    })),
+  });
+
+  // 台本列表（演员、评委均可读；台本与提示音轨同角色同版唯一）
+  app.get('/api/rehearsal/scripts', async (req, reply) => {
+    const u = await requireUser(req, reply);
+    if (!u) return;
+    const rows = await listScripts();
+    return { scripts: rows.map(scriptJson) };
+  });
+
+  // 演员开一个练习会话（draft，可反复保存）
+  app.post('/api/rehearsal/sessions', async (req, reply) => {
+    const u = await requireRole(req, reply, 'actor');
+    if (!u) return;
+    const { scriptId } = (req.body ?? {}) as { scriptId?: string };
+    const sc = scriptId ? await getScript(scriptId) : null;
+    if (!sc) return reply.code(400).send({ error: '台本不存在' });
+    const id = `rhs-${crypto.randomUUID()}`;
+    await query(
+      `INSERT INTO rehearsal_sessions(id, actor_id, script_id, status, cue_count, timeline)
+       VALUES($1,$2,$3,'draft',3,'[]')`,
+      [id, u.id, sc.id],
+    );
+    const row = await one('SELECT * FROM rehearsal_sessions WHERE id=$1', [id]);
+    return reply.code(201).send({ session: await sessionJson(row, 'actor') });
+  });
+
+  // 会话列表：演员看自己的全部；评委只看已提交的试演
+  app.get('/api/rehearsal/sessions', async (req, reply) => {
+    const u = await requireUser(req, reply);
+    if (!u) return;
+    if (u.role === 'actor') {
+      const rows = await query(
+        `SELECT s.* FROM rehearsal_sessions s
+         WHERE s.actor_id=$1 ORDER BY s.updated_at DESC`,
+        [u.id],
+      );
+      return { sessions: await Promise.all(rows.map((s) => sessionJson(s, 'actor'))) };
+    }
+    const rows = await query(
+      `SELECT s.* FROM rehearsal_sessions s
+       WHERE s.status='submitted' ORDER BY s.updated_at DESC`,
+    );
+    return { sessions: await Promise.all(rows.map((s) => sessionJson(s, 'judge'))) };
+  });
+
+  // 单个会话：演员本人或（已提交后的）评委可读
+  app.get('/api/rehearsal/sessions/:id', async (req, reply) => {
+    const u = await requireUser(req, reply);
+    if (!u) return;
+    const { id } = req.params as { id: string };
+    const s = await one<any>('SELECT * FROM rehearsal_sessions WHERE id=$1', [id]);
+    if (!s) return reply.code(404).send({ error: '对戏会话不存在' });
+    if (u.role === 'actor' && s.actor_id !== u.id) {
+      return reply.code(403).send({ error: '只能查看自己的对戏会话' });
+    }
+    if (u.role === 'judge' && s.status !== 'submitted') {
+      return reply.code(404).send({ error: '试演尚未提交' });
+    }
+    return { session: await sessionJson(s, u.role) };
+  });
+
+  // 逐段录制上传：提示音轨来自台本（不可替换），回应为演员本地录音
+  app.post('/api/rehearsal/sessions/:id/takes', async (req, reply) => {
+    const u = await requireRole(req, reply, 'actor');
+    if (!u) return;
+    const { id } = req.params as { id: string };
+    const s = await one<any>('SELECT * FROM rehearsal_sessions WHERE id=$1', [id]);
+    if (!s) return reply.code(404).send({ error: '对戏会话不存在' });
+    if (s.actor_id !== u.id) return reply.code(403).send({ error: '只能录制自己的对戏会话' });
+    if (s.status !== 'draft') return reply.code(409).send({ error: '试演已提交，会话锁定' });
+
+    const sc = await getScript(s.script_id);
+    if (!sc) return reply.code(500).send({ error: '台本丢失' });
+
+    let cueNo = NaN;
+    let attempt = 0;
+    let confirmDelayMs: number | null = null;
+    let feedbackMs: number | null = null;
+    let clientCueMs: number | null = null;
+    let reReadAtMs: number | null = null;
+    let uploadPath: string | null = null;
+    for await (const part of req.parts()) {
+      if (part.type === 'file') {
+        const dest = path.join(REHEARSAL_ROOT, 'incoming', `${crypto.randomUUID()}.webm`);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        await pipeline(part.file, fs.createWriteStream(dest));
+        uploadPath = dest;
+      } else if (part.fieldname === 'cueNo') {
+        cueNo = Number(part.value);
+      } else if (part.fieldname === 'attempt') {
+        attempt = Number(part.value);
+      } else if (part.fieldname === 'confirmDelayMs') {
+        confirmDelayMs = Number(part.value);
+      } else if (part.fieldname === 'feedbackMs') {
+        feedbackMs = Number(part.value);
+      } else if (part.fieldname === 'clientCueMs') {
+        clientCueMs = Number(part.value);
+      } else if (part.fieldname === 'reReadAtMs') {
+        const v = Number(part.value);
+        reReadAtMs = Number.isFinite(v) ? v : null;
+      }
+    }
+    if (!Number.isInteger(cueNo) || cueNo < 1 || cueNo > 3) {
+      return reply.code(400).send({ error: '提示段号无效（1-3）' });
+    }
+    if (!uploadPath) return reply.code(400).send({ error: '缺少回应录音' });
+
+    const prior = await query<any>(
+      'SELECT * FROM rehearsal_takes WHERE session_id=$1 AND cue_no=$2 ORDER BY attempt',
+      [id, cueNo],
+    );
+    // 仅第二段允许局部重录；第一、三段已采用的提示与回应永远保持原样
+    if (prior.length && cueNo !== 2) {
+      return reply.code(409).send({ error: `第 ${cueNo} 段已锁定，不允许重录（仅第二段可重录）` });
+    }
+    const nextAttempt = prior.length ? prior[prior.length - 1].attempt + 1 : 1;
+    if (attempt && attempt !== nextAttempt) {
+      return reply.code(409).send({ error: `attempt 冲突，应为 ${nextAttempt}` });
+    }
+    if (nextAttempt > 2) return reply.code(409).send({ error: '第二段最多重录一次' });
+
+    const cueMeta = sc.cues.find((c) => c.no === cueNo)!;
+    const cueAbs = path.join(MEDIA_ROOT, cueMeta.clipPath);
+    const cueMeasured = await measureAudio(cueAbs);
+    const tailDeltaMs = cueMeasured.durationMs - cueMeta.durationMs;
+
+    const norm = await normalizeResponseClip(id, cueNo, nextAttempt, uploadPath);
+    fs.rmSync(uploadPath, { force: true });
+    const respMeasured = await measureAudio(norm.absPath);
+
+    const takeId = `rht-${crypto.randomUUID()}`;
+    await query(
+      `INSERT INTO rehearsal_takes(
+         id, session_id, cue_no, attempt, cue_clip_path, response_clip_path,
+         cue_duration_ms, response_duration_ms, cue_rms_db, response_rms_db,
+         tail_delta_ms, confirm_delay_ms, feedback_ms)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+      [
+        takeId, id, cueNo, nextAttempt, cueMeta.clipPath, norm.relPath,
+        cueMeasured.durationMs, respMeasured.durationMs, cueMeasured.rmsDb, respMeasured.rmsDb,
+        tailDeltaMs,
+        Number.isFinite(confirmDelayMs as number) ? confirmDelayMs : null,
+        Number.isFinite(feedbackMs as number) ? feedbackMs : null,
+      ],
+    );
+
+    // 时间线追加（含客户端实测提示时长、重读说明标记），逐段来源可回查
+    const timeline = Array.isArray(s.timeline) ? [...s.timeline] : [];
+    timeline.push({
+      cueNo,
+      attempt: nextAttempt,
+      nominalCueMs: CUE_NOMINAL_MS[cueNo],
+      measuredCueMs: cueMeasured.durationMs,
+      clientCueMs: Number.isFinite(clientCueMs as number) ? clientCueMs : null,
+      tailDeltaMs,
+      confirmDelayMs: Number.isFinite(confirmDelayMs as number) ? confirmDelayMs : null,
+      feedbackMs: Number.isFinite(feedbackMs as number) ? feedbackMs : null,
+      responseDurationMs: respMeasured.durationMs,
+      responseRmsDb: respMeasured.rmsDb,
+      reReadAtMs,
+      at: new Date().toISOString(),
+    });
+    await query('UPDATE rehearsal_sessions SET timeline=$2, updated_at=now() WHERE id=$1', [id, JSON.stringify(timeline)]);
+
+    const fresh = await one<any>('SELECT * FROM rehearsal_sessions WHERE id=$1', [id]);
+    return reply.code(201).send({ session: await sessionJson(fresh, 'actor') });
+  });
+
+  // 整场保存：草稿态可多次保存，记录完整时间线快照
+  app.post('/api/rehearsal/sessions/:id/save', async (req, reply) => {
+    const u = await requireRole(req, reply, 'actor');
+    if (!u) return;
+    const { id } = req.params as { id: string };
+    const s = await one<any>('SELECT * FROM rehearsal_sessions WHERE id=$1', [id]);
+    if (!s) return reply.code(404).send({ error: '对戏会话不存在' });
+    if (s.actor_id !== u.id) return reply.code(403).send({ error: '只能保存自己的对戏会话' });
+    if (s.status !== 'draft') return reply.code(409).send({ error: '试演已提交，会话锁定' });
+    const { timeline } = (req.body ?? {}) as { timeline?: unknown };
+    await query(
+      `UPDATE rehearsal_sessions SET timeline=$2, updated_at=now() WHERE id=$1`,
+      [id, JSON.stringify(Array.isArray(timeline) ? timeline : s.timeline)],
+    );
+    const fresh = await one<any>('SELECT * FROM rehearsal_sessions WHERE id=$1', [id]);
+    return { session: await sessionJson(fresh, 'actor'), savedAt: fresh.updated_at };
+  });
+
+  // 试演提交：三段回应齐备才允许；提交后锁定
+  app.post('/api/rehearsal/sessions/:id/submit', async (req, reply) => {
+    const u = await requireRole(req, reply, 'actor');
+    if (!u) return;
+    const { id } = req.params as { id: string };
+    const s = await one<any>('SELECT * FROM rehearsal_sessions WHERE id=$1', [id]);
+    if (!s) return reply.code(404).send({ error: '对戏会话不存在' });
+    if (s.actor_id !== u.id) return reply.code(403).send({ error: '只能提交自己的对戏会话' });
+    if (s.status === 'withdrawn') return reply.code(409).send({ error: '已撤回的会话不能再次提交' });
+    const takes = await query<any>(
+      'SELECT DISTINCT cue_no FROM rehearsal_takes WHERE session_id=$1',
+      [id],
+    );
+    if (new Set(takes.map((t) => t.cue_no)).size !== 3) {
+      return reply.code(400).send({ error: '三段提示的回应尚未录齐，不能提交试演' });
+    }
+    const { timeline } = (req.body ?? {}) as { timeline?: unknown };
+    await query(
+      `UPDATE rehearsal_sessions SET status='submitted', timeline=$2, updated_at=now() WHERE id=$1`,
+      [id, JSON.stringify(Array.isArray(timeline) ? timeline : s.timeline)],
+    );
+    const fresh = await one<any>('SELECT * FROM rehearsal_sessions WHERE id=$1', [id]);
+    return { session: await sessionJson(fresh, 'actor') };
+  });
+
+  // 撤回试演
+  app.post('/api/rehearsal/sessions/:id/withdraw', async (req, reply) => {
+    const u = await requireRole(req, reply, 'actor');
+    if (!u) return;
+    const { id } = req.params as { id: string };
+    const s = await one<any>('SELECT * FROM rehearsal_sessions WHERE id=$1', [id]);
+    if (!s) return reply.code(404).send({ error: '对戏会话不存在' });
+    if (s.actor_id !== u.id) return reply.code(403).send({ error: '只能撤回自己的对戏会话' });
+    await query(`UPDATE rehearsal_sessions SET status='withdrawn', updated_at=now() WHERE id=$1`, [id]);
+    const fresh = await one<any>('SELECT * FROM rehearsal_sessions WHERE id=$1', [id]);
+    return { session: await sessionJson(fresh, 'actor') };
   });
 }
