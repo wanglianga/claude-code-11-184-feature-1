@@ -1,0 +1,15 @@
+{
+  "name": "audition-review-platform",
+  "private": true,
+  "version": "1.0.0",
+  "description": "试镜评阅台：演员按角色提交/撤回，评委匿名看片、留评语、发复试邀请",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix web install && npm --prefix e2e install",
+    "gen:samples": ".venv/bin/python media-gen/generate_samples.py",
+    "dev:server": "npm --prefix server run dev",
+    "dev:web": "npm --prefix web run dev",
+    "build": "npm --prefix web run build && npm --prefix server run build",
+    "start": "node server/dist/index.js",
+    "verify": "npm --prefix e2e run verify"
+  }
+}

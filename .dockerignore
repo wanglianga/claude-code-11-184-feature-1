@@ -1,0 +1,15 @@
+node_modules
+**/node_modules
+**/dist
+media/originals
+media/hls
+media/sprites
+media/frames
+media/incoming
+media/.done
+media/manifest.json
+.venv
+e2e/report
+data
+*.log
+.git
